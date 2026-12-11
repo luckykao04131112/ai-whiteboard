@@ -275,45 +275,70 @@ function combineSignals(timeoutMs,external){
 }
 function shapeSignature(p){
  if(!p)return '';
- return JSON.stringify([p.kind,p.color||'ink',p.text||'',p.x,p.y,p.x2,p.y2,p.cx,p.cy,p.cue]);
+ return JSON.stringify([p.kind,p.color||'ink',p.text||'',p.x,p.y,p.x2,p.y2,p.cx,p.cy,p.r,p.d||'',p.fill||'',p.cue]);
 }
-let chalkPlayback=null,penSweepFrame=0,penSweepEpoch=0,ahaPlaying=false,ahaCaptionTimer=0,ttsModel='',ttsCtx=null,ttsSource=null;
-const ttsCache=new Map();
+let chalkPlayback=null,penSweepFrame=0,penSweepEpoch=0,ahaPlaying=false,ahaCaptionTimer=0,ttsModel='',ttsModels=[],ttsCtx=null,ttsSource=null;
+const ttsCache=new Map(),ttsPending=new Map();
 function stopTtsAudio(){try{ttsSource?.stop();ttsSource?.disconnect()}catch{}ttsSource=null}
+async function fetchTtsAudioBuffer(phrase){
+ if(!apiKey||apiKey.length<16||expressKeys.has(apiKey)||!ttsModel||$('aiTts')?.checked===false||!phrase?.trim())return null;
+ const voice=$('tutorVoice')?.value||activeTutor.voice||'Kore';
+ const cacheKey=voice+'::'+phrase;
+ if(ttsCache.has(cacheKey))return ttsCache.get(cacheKey);
+ if(ttsPending.has(cacheKey))return ttsPending.get(cacheKey);
+ const job=(async()=>{
+  const candidates=[...new Set([ttsModel,...ttsModels])].filter(Boolean);
+  for(const tm of candidates){
+   try{
+    const res=await fetch(api+tm+':generateContent',{
+     method:'POST',
+     headers:{'x-goog-api-key':apiKey,'Content-Type':'application/json'},
+     body:JSON.stringify({contents:[{role:'user',parts:[{text:phrase}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}}),
+     signal:AbortSignal.timeout(16000)
+    });
+    if(!res.ok){
+     if(tm===ttsModel&&(res.status===404||res.status===503)){const idx=ttsModels.indexOf(tm);if(idx>=0&&ttsModels[idx+1])ttsModel=ttsModels[idx+1]}
+     continue;
+    }
+    const data=await res.json();
+    const part=data.candidates?.[0]?.content?.parts?.find(p=>p.inlineData?.data);
+    if(!part?.inlineData?.data)continue;
+    ttsModel=tm;
+    const item={b64:part.inlineData.data,mime:part.inlineData.mimeType||''};
+    if(ttsCache.size>=32)ttsCache.delete(ttsCache.keys().next().value);
+    ttsCache.set(cacheKey,item);
+    return item;
+   }catch{
+    if(tm===ttsModel){const idx=ttsModels.indexOf(tm);if(idx>=0&&ttsModels[idx+1])ttsModel=ttsModels[idx+1]}
+   }
+  }
+  return null;
+ })();
+ ttsPending.set(cacheKey,job);
+ try{return await job}finally{if(ttsPending.get(cacheKey)===job)ttsPending.delete(cacheKey)}
+}
+function prefetchTts(phrase){if(phrase)fetchTtsAudioBuffer(phrase).catch(()=>{})}
 async function playGeminiTts(phrase,token,onStart,onEnd){
  if(!apiKey||apiKey.length<16||expressKeys.has(apiKey)||!ttsModel||$('aiTts')?.checked===false)return false;
  try{
-  const voice=$('tutorVoice')?.value||activeTutor.voice||'Kore';
-  const cacheKey=voice+'::'+phrase;
-  let item=ttsCache.get(cacheKey);
-  if(!item){
-   const res=await fetch(api+ttsModel+':generateContent',{
-    method:'POST',
-    headers:{'x-goog-api-key':apiKey,'Content-Type':'application/json'},
-    body:JSON.stringify({contents:[{role:'user',parts:[{text:phrase}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}}),
-    signal:AbortSignal.timeout(7000)
-   });
-   if(!res.ok){if(res.status===404||res.status===400)ttsModel='';return false}
-   const data=await res.json();
-   const part=data.candidates?.[0]?.content?.parts?.find(p=>p.inlineData?.data);
-   if(!part?.inlineData?.data)return false;
-   item={b64:part.inlineData.data,mime:part.inlineData.mimeType||''};
-   if(ttsCache.size>=24)ttsCache.delete(ttsCache.keys().next().value);
-   ttsCache.set(cacheKey,item);
-  }
+  const item=await fetchTtsAudioBuffer(phrase);
+  if(!item)return false;
   if(token!==spoken)return true;
   ttsCtx=ttsCtx||new (window.AudioContext||window.webkitAudioContext)();
   if(ttsCtx.state==='suspended')await ttsCtx.resume();
-  const bin=atob(item.b64),rateMatch=/rate=(\d+)/.exec(item.mime),sr=Number(rateMatch?.[1])||24000;
-  let audioBuf;
-  if(/pcm|l16/i.test(item.mime)||!item.mime){
-   const frames=Math.floor(bin.length/2);if(!frames)return false;
-   audioBuf=ttsCtx.createBuffer(1,frames,sr);
-   const ch=audioBuf.getChannelData(0);
-   for(let i=0;i<frames;i++){const v=bin.charCodeAt(i*2)|(bin.charCodeAt(i*2+1)<<8);ch[i]=(v>=32768?v-65536:v)/32768}
-  }else{
-   const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
-   audioBuf=await ttsCtx.decodeAudioData(bytes.buffer.slice(0));
+  let audioBuf=item.audioBuf;
+  if(!audioBuf){
+   const bin=atob(item.b64),rateMatch=/rate=(\d+)/.exec(item.mime),sr=Number(rateMatch?.[1])||24000;
+   if(/pcm|l16/i.test(item.mime)||!item.mime){
+    const frames=Math.floor(bin.length/2);if(!frames)return false;
+    audioBuf=ttsCtx.createBuffer(1,frames,sr);
+    const ch=audioBuf.getChannelData(0);
+    for(let i=0;i<frames;i++){const v=bin.charCodeAt(i*2)|(bin.charCodeAt(i*2+1)<<8);ch[i]=(v>=32768?v-65536:v)/32768}
+   }else{
+    const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    audioBuf=await ttsCtx.decodeAudioData(bytes.buffer.slice(0));
+   }
+   item.audioBuf=audioBuf;
   }
   if(token!==spoken)return true;
   stopTtsAudio();
@@ -501,11 +526,24 @@ function narrateHistory(resume=false){
  function read(i){
   if(token!==spoken)return;
   const text=s.voice?.[i]||s.lines[i];
-  function reveal(){if(token!==spoken)return;setAhaPlaying(true);historyCues.set(s,i);figure?.cue(i);rows[i].hidden=false;rows[i].classList.add('writing');const span=rows[i].querySelector('span');if(span)sweepHandwriting(span,Math.min(1200,Math.max(380,text.length*45)),()=>token===spoken);setActiveTarget({kind:'history-line',id:'line-'+i,el:rows[i]});animateCaptions(text,Math.max(1200,text.length*130/(Number($('rate').value)||1)))}
-  function next(){if(token!==spoken)return;figure?.cue(i,true);rows[i].classList.remove('writing');const span=rows[i].querySelector('span');if(span)span.style.clipPath='';if(i+1<rows.length)read(i+1);else{historyCues.delete(s);setAhaPlaying(false);if($('auto').checked&&!busy&&index+1<lesson.steps.length)step(1)}}
-  function caption(){reveal();clearTimeout(historyTimer);historyTimer=setTimeout(next,Math.max(2000,Math.min(8000,text.length*145)))}
-  if(!window.speechSynthesis){caption();return}
-  const u=new SpeechSynthesisUtterance(text);setTutorVoice(u);u.rate=Number($('rate').value);u.onstart=reveal;u.onend=next;u.onerror=()=>{if(token===spoken)caption()};speechSynthesis.speak(u);
+  const nextText=s.voice?.[i+1]||s.lines[i+1];if(nextText)prefetchTts(nextText);
+  const nextText2=s.voice?.[i+2]||s.lines[i+2];if(nextText2)prefetchTts(nextText2);
+  let started=false,done=false;
+  function reveal(durMs=0){if(token!==spoken||started)return;started=true;setAhaPlaying(true);historyCues.set(s,i);figure?.cue(i);rows[i].hidden=false;rows[i].classList.add('writing');const span=rows[i].querySelector('span');if(span)sweepHandwriting(span,Math.min(1200,Math.max(380,text.length*45)),()=>token===spoken);setActiveTarget({kind:'history-line',id:'line-'+i,el:rows[i]});animateCaptions(text,durMs>0?durMs:Math.max(1200,text.length*130/(Number($('rate').value)||1)))}
+  function next(){if(token!==spoken||done)return;done=true;clearTimeout(historyTimer);historyTimer=0;figure?.cue(i,true);rows[i].classList.remove('writing');const span=rows[i].querySelector('span');if(span)span.style.clipPath='';if(i+1<rows.length)read(i+1);else{historyCues.delete(s);setAhaPlaying(false);if($('auto').checked&&!busy&&index+1<lesson.steps.length)step(1)}}
+  function caption(){if(token!==spoken||done)return;reveal();clearTimeout(historyTimer);historyTimer=setTimeout(next,Math.max(2000,Math.min(8000,text.length*145)))}
+  function speakBrowser(){
+   if(!window.speechSynthesis){caption();return}
+   const u=new SpeechSynthesisUtterance(text);setTutorVoice(u);u.rate=Number($('rate').value);u.onstart=()=>reveal();u.onend=next;u.onerror=()=>{if(token===spoken)caption()};speechSynthesis.speak(u);
+   clearTimeout(historyTimer);historyTimer=setTimeout(()=>{if(token===spoken&&!started)caption()},700);
+  }
+  if(apiKey&&apiKey.length>=16&&!expressKeys.has(apiKey)&&ttsModel&&$('aiTts')?.checked!==false){
+   const voiceKey=($('tutorVoice')?.value||activeTutor.voice||'Kore')+'::'+text;
+   if(!ttsCache.has(voiceKey))setTutorStatus('生成自然語音…',false);
+   playGeminiTts(text,token,ms=>reveal(ms),next).then(used=>{if(!used&&token===spoken&&!done)speakBrowser()});
+   return;
+  }
+  speakBrowser();
  }read(from)
 }
 function cancelPendingRequests(){
@@ -571,7 +609,11 @@ function speak(text,advance=false){
     speakTimer=setTimeout(()=>{if(token===spoken&&!started)caption()},650);
    }catch{caption()}
   }
-  if(apiKey&&apiKey.length>=16&&ttsModel&&$('aiTts')?.checked!==false){
+  if(apiKey&&apiKey.length>=16&&!expressKeys.has(apiKey)&&ttsModel&&$('aiTts')?.checked!==false){
+   const voiceKey=($('tutorVoice')?.value||activeTutor.voice||'Kore')+'::'+phrases[i];
+   if(!ttsCache.has(voiceKey))setTutorStatus('生成自然語音…',false);
+   phrases.slice(i+1,i+4).forEach(prefetchTts);
+   if(i===phrases.length-1&&lesson?.steps?.[index+1]){const nSay=lesson.steps[index+1].voice?.[0]||lesson.steps[index+1].say;if(nSay)prefetchTts(nSay)}
    playGeminiTts(phrases[i],token,ms=>reveal(ms),next).then(used=>{if(!used&&token===spoken&&!done)speakBrowser()});
    return;
   }
@@ -639,7 +681,7 @@ function refreshKeyBadge(){
 async function discoverModels(key){
  if(expressKeys.has(key)){
   discoveredModels=EXPRESS_MODELS.slice();
-  ttsModel='';
+  ttsModel='';ttsModels=[];
   return {names:EXPRESS_MODELS.slice(),liveNames:[],ttsNames:[]};
  }
  let all=[],page='';
@@ -651,7 +693,7 @@ async function discoverModels(key){
   expressKeys.delete(key);
  }catch(e){
   if((e?.status===401||e?.status===403)&&isExpressKey(key)){
-   expressKeys.add(key);discoveredModels=EXPRESS_MODELS.slice();ttsModel='';
+   expressKeys.add(key);discoveredModels=EXPRESS_MODELS.slice();ttsModel='';ttsModels=[];
    return {names:EXPRESS_MODELS.slice(),liveNames:[],ttsNames:[]};
   }
   throw e;
@@ -660,7 +702,9 @@ async function discoverModels(key){
  const names=[...PREFERRED_FLASH.filter(n=>rawNames.includes(n)),...rawNames.filter(n=>!PREFERRED_FLASH.includes(n)&&!/^models\/gemini-2\.(0|5)-flash/i.test(n)),...rawNames.filter(n=>/^models\/gemini-2\.(0|5)-flash/i.test(n)&&!PREFERRED_FLASH.includes(n))];
  const liveNames=all.filter(m=>m.supportedGenerationMethods?.includes('bidiGenerateContent')).map(m=>m.name.replace(/^models\//,''));
  const ttsNames=all.filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>m.name).filter(n=>/tts/i.test(n));
- if(ttsNames.length)ttsModel=['models/gemini-3.8-flash-tts','models/gemini-3.8-flash-lite-tts','models/gemini-3.1-flash-tts-preview','models/gemini-2.5-flash-preview-tts'].find(n=>ttsNames.includes(n))||ttsNames[0];
+ const PREFERRED_TTS=['models/gemini-3.8-flash-lite-tts','models/gemini-3.8-flash-tts','models/gemini-3.1-flash-tts-preview','models/gemini-2.5-flash-preview-tts'];
+ ttsModels=ttsNames.length?[...PREFERRED_TTS.filter(n=>ttsNames.includes(n)),...ttsNames.filter(n=>!PREFERRED_TTS.includes(n))]:[];
+ if(ttsModels.length)ttsModel=ttsModels[0];
  if(names.length)discoveredModels=names;
  return {names,liveNames,ttsNames};
 }
@@ -762,24 +806,69 @@ const arrayOf=items=>({type:'ARRAY',items});
 const recordOf=(properties,required=Object.keys(properties))=>({type:'OBJECT',properties,required});
 const textLines=arrayOf(stringField);
 const inks={ink:'#263047',blue:'#087cb1',red:'#ca4848',green:'#25825d',gold:'#aa7916'};
-const shapeTypes=['arrow','line','dot','box','label','curve','node','check','sketch','erase'];
+const shapeTypes=['arrow','line','dot','circle','box','label','curve','path','node','check','sketch','erase'];
+const svgPathCache=new Map();
+function sampleSvgPath(d){
+ const key=String(d||'').trim();
+ if(svgPathCache.has(key))return svgPathCache.get(key);
+ const subs=[];
+ try{
+  const segs=key.match(/[Mm][^Mm]*/g)||[key];
+  let curX=0,curY=0;
+  for(const rawSeg of segs){
+   let seg=rawSeg.trim();
+   if(!seg)continue;
+   if(seg[0]==='m'){
+    const m=/^m\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)[,\s]+([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(.*)$/is.exec(seg);
+    if(m){curX+=Number(m[1]);curY+=Number(m[2]);const rest=m[3].trim();seg='M'+curX+' '+curY+(rest?(/^[a-zA-Z]/.test(rest)?' '+rest:' l'+rest):'')}
+   }
+   const pathEl=document.createElementNS('http://www.w3.org/2000/svg','path');
+   pathEl.setAttribute('d',seg);
+   const total=pathEl.getTotalLength();
+   if(!Number.isFinite(total)||total<=0.2)continue;
+   const steps=Math.max(8,Math.min(140,Math.ceil(total/4)));
+   const pts=[];
+   for(let i=0;i<=steps;i++){const pt=pathEl.getPointAtLength(total*i/steps);pts.push([pt.x,pt.y])}
+   const last=pts[pts.length-1];curX=last[0];curY=last[1];
+   subs.push({pts,len:total});
+  }
+ }catch{}
+ const totalLen=subs.reduce((a,s)=>a+s.len,0);
+ let minX=600,maxX=0,minY=320,maxY=0;
+ for(const s of subs)for(const [px,py] of s.pts){if(px<minX)minX=px;if(px>maxX)maxX=px;if(py<minY)minY=py;if(py>maxY)maxY=py}
+ const res={subs,totalLen,cx:totalLen?(minX+maxX)/2:300,labelY:totalLen?Math.min(308,maxY+20):260};
+ if(svgPathCache.size>200)svgPathCache.delete(svgPathCache.keys().next().value);
+ svgPathCache.set(key,res);
+ return res;
+}
 function editDrawing(step,changes,opts={}){
  if(!Array.isArray(changes))return false;
  const pieces=new Map((step.drawing||[]).map(p=>[p.id,p]));
  if(!step.drawProgress||typeof step.drawProgress!=='object')step.drawProgress={};
  let updated=false;const ops=[];
- for(const c of changes.slice(0,MAX_BOARD_SHAPES)){
+ for(let c of changes.slice(0,MAX_BOARD_SHAPES)){
   if(!c||typeof c.id!=='string'||!c.id||c.id.length>80||!shapeTypes.includes(c.kind))continue;
   if(c.kind==='erase'){
    if(pieces.delete(c.id)){delete step.drawProgress[c.id];ops.push({op:'erase',id:c.id});updated=true}
    continue;
   }
-  const coords=['x','y',...(['line','arrow','curve','box'].includes(c.kind)?['x2','y2']:[]),...(c.kind==='curve'?['cx','cy']:[])];
+  if(c.kind==='path'&&(typeof c.d!=='string'||c.d.trim().length<3)){
+   if(c.text&&Number.isFinite(c.x)&&Number.isFinite(c.y))c={...c,kind:'sketch'};
+   else continue;
+  }
+  const coords=c.kind==='path'?[]:['x','y',...(['line','arrow','curve','box'].includes(c.kind)?['x2','y2']:[]),...(c.kind==='curve'?['cx','cy']:[])];
   if(!coords.every(k=>Number.isFinite(c[k])))continue;
   const prev=pieces.get(c.id);
   const p={kind:c.kind,id:c.id,color:Object.hasOwn(inks,c.color)?c.color:'ink',text:String(c.text||'').slice(0,60)};
   if(Number.isInteger(c.cue)&&c.cue>=0&&c.cue<100)p.cue=c.cue;
   for(const k of coords)p[k]=Math.max(0,Math.min(k.startsWith('x')||k==='cx'?600:320,c[k]));
+  if(c.kind==='path'){
+   p.d=c.d.trim().slice(0,1200);
+   p.x=Number.isFinite(c.x)?Math.max(0,Math.min(600,c.x)):0;
+   p.y=Number.isFinite(c.y)?Math.max(0,Math.min(320,c.y)):0;
+  }
+  if(c.kind==='circle')p.r=Math.max(4,Math.min(240,Number.isFinite(c.r)?c.r:28));
+  if(c.fill==='soft'||c.fill==='solid')p.fill=c.fill;
   if(opts.markFollowup||prev?.followup)p.followup=true;
   if(prev||pieces.size<MAX_BOARD_SHAPES){
    const changed=!prev||shapeSignature(prev)!==shapeSignature(p);
@@ -807,6 +896,36 @@ function bindFigureCanvas(canvas,step,normalized){
    ctx.strokeStyle=ctx.fillStyle=inks[p.color];ctx.beginPath();ctx.moveTo(p.x,p.y);
    let tipX=p.x,tipY=p.y;
    if(p.kind==='dot'){ctx.beginPath();ctx.arc(p.x,p.y,7*f,0,Math.PI*2);ctx.fill();tipX=p.x;tipY=p.y}
+   if(p.kind==='circle'){
+    const rad=p.r||28;
+    ctx.save();
+    if(p.fill&&f>=0.7){ctx.globalAlpha=(p.fill==='solid'?0.42:0.22)*Math.min(1,(f-0.7)/0.3);ctx.fillStyle=nodeFills[p.color]||inks[p.color]||'#e6f4fb';ctx.beginPath();ctx.arc(p.x,p.y,rad,0,Math.PI*2);ctx.fill()}
+    ctx.globalAlpha=1;ctx.strokeStyle=inks[p.color]||'#263047';ctx.lineWidth=2.6;
+    const ang=-Math.PI/2+Math.PI*2*f;
+    ctx.beginPath();ctx.arc(p.x,p.y,rad,-Math.PI/2,ang);ctx.stroke();
+    ctx.restore();
+    if(p.text){const chars=Array.from(p.text);ctx.save();ctx.fillStyle='#1f2a44';ctx.textAlign='center';ctx.fillText(chars.slice(0,Math.ceil(chars.length*f)).join(''),p.x,Math.min(308,p.y+rad+20),240);ctx.restore()}
+    tipX=p.x+rad*Math.cos(ang);tipY=p.y+rad*Math.sin(ang);
+   }
+   if(p.kind==='path'){
+    const sampled=sampleSvgPath(p.d);
+    ctx.save();ctx.strokeStyle=inks[p.color]||'#263047';ctx.lineWidth=2.6;
+    if(p.fill&&f>=0.7&&window.Path2D){try{ctx.save();ctx.globalAlpha=(p.fill==='solid'?0.42:0.22)*Math.min(1,(f-0.7)/0.3);ctx.fillStyle=nodeFills[p.color]||'#fff4cc';ctx.fill(new Path2D(p.d));ctx.restore()}catch{}}
+    if(sampled.totalLen>0&&sampled.subs.length){
+     let rem=sampled.totalLen*f;
+     for(const sub of sampled.subs){
+      if(rem<=0)break;
+      const take=rem>=sub.len?sub.pts.length-1:Math.max(1,Math.floor((rem/sub.len)*(sub.pts.length-1)));
+      ctx.beginPath();ctx.moveTo(sub.pts[0][0],sub.pts[0][1]);
+      for(let k=1;k<=take;k++)ctx.lineTo(sub.pts[k][0],sub.pts[k][1]);
+      ctx.stroke();
+      tipX=sub.pts[take][0];tipY=sub.pts[take][1];
+      rem-=sub.len;
+     }
+    }else if(window.Path2D){try{ctx.globalAlpha=f;ctx.stroke(new Path2D(p.d))}catch{}}
+    if(p.text&&!p.x&&!p.y){const chars=Array.from(p.text);ctx.fillStyle='#1f2a44';ctx.textAlign='center';ctx.fillText(chars.slice(0,Math.ceil(chars.length*f)).join(''),sampled.cx,sampled.labelY,360)}
+    ctx.restore();
+   }
    if(p.kind==='check'){
     const p1x=p.x,p1y=p.y,p2x=p.x+6,p2y=p.y+7,p3x=p.x+16,p3y=p.y-7;
     ctx.save();ctx.strokeStyle=inks[p.color===''?'green':p.color]||'#25825d';ctx.lineWidth=3.4;ctx.beginPath();ctx.moveTo(p1x,p1y);
@@ -828,8 +947,8 @@ function bindFigureCanvas(canvas,step,normalized){
     tipX=bx+tw*f;tipY=by+th/2;
    }
    if(p.kind==='sketch'){
-    const raw=String(p.text||''),m=/^(beaker|scale|atoms|testtube|ramp|circuit):(.*)$/i.exec(raw);
-    const kind=(m?m[1]:(/天平|平衡|秤/.test(raw)?'scale':/原子|分子|水分子/.test(raw)?'atoms':/試管|酸鹼/.test(raw)?'testtube':/電路|電阻|歐姆/.test(raw)?'circuit':/斜面|滑塊/.test(raw)?'ramp':'beaker')).toLowerCase();
+    const raw=String(p.text||''),m=/^(beaker|scale|atoms|testtube|ramp|circuit|magnet|lens|cell|pulley|dna|wave):(.*)$/i.exec(raw);
+    const kind=(m?m[1]:(/天平|平衡|秤/.test(raw)?'scale':/原子|分子|水分子/.test(raw)?'atoms':/試管|酸鹼/.test(raw)?'testtube':/電路|電阻|歐姆/.test(raw)?'circuit':/磁鐵|磁極|磁力/.test(raw)?'magnet':/透鏡|折射|光線/.test(raw)?'lens':/細胞|粒線體|葉綠體/.test(raw)?'cell':/滑輪|定滑輪|動滑輪/.test(raw)?'pulley':/DNA|基因|雙股螺旋/i.test(raw)?'dna':/波|振幅|波長|頻率/.test(raw)?'wave':/斜面|滑塊/.test(raw)?'ramp':'beaker')).toLowerCase();
     const caption=m?m[2].trim():raw;
     const cx=p.x,cy=p.y;
     ctx.save();ctx.strokeStyle='#1f2a44';ctx.lineWidth=2.3;ctx.globalAlpha=Math.min(1,f*1.25);
@@ -856,6 +975,28 @@ function bindFigureCanvas(canvas,step,normalized){
      ctx.strokeRect(cx-40,cy-22,80,44);
      ctx.fillStyle='#fde047';ctx.beginPath();ctx.arc(cx,cy-22,10,0,Math.PI*2);ctx.fill();ctx.stroke();
      ctx.fillStyle='#1f2a44';ctx.fillRect(cx-12,cy+15,24,14);
+    }else if(kind==='magnet'){
+     ctx.fillStyle='#fca5a5';ctx.fillRect(cx-44,cy-14,44,28);
+     ctx.fillStyle='#93c5fd';ctx.fillRect(cx,cy-14,44,28);
+     ctx.strokeRect(cx-44,cy-14,88,28);
+     ctx.fillStyle='#1f2a44';ctx.textAlign='center';ctx.font='bold 14px sans-serif';ctx.fillText('N',cx-22,cy+5);ctx.fillText('S',cx+22,cy+5);
+    }else if(kind==='lens'){
+     ctx.fillStyle='#e0f2fe';ctx.beginPath();ctx.ellipse(cx,cy,14,34,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+     ctx.strokeStyle='#ca4848';ctx.beginPath();ctx.moveTo(cx-48,cy-16);ctx.lineTo(cx,cy-16);ctx.lineTo(cx+44,cy+2);ctx.moveTo(cx-48,cy+16);ctx.lineTo(cx,cy+16);ctx.lineTo(cx+44,cy-2);ctx.stroke();
+    }else if(kind==='cell'){
+     ctx.fillStyle='#dcfce7';ctx.beginPath();if(ctx.roundRect)ctx.roundRect(cx-44,cy-28,88,56,14);else ctx.rect(cx-44,cy-28,88,56);ctx.fill();ctx.stroke();
+     ctx.fillStyle='#fde68a';ctx.beginPath();ctx.arc(cx-12,cy-2,13,0,Math.PI*2);ctx.fill();ctx.stroke();
+     ctx.fillStyle='#93c5fd';ctx.beginPath();ctx.ellipse(cx+20,cy+6,12,8,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }else if(kind==='pulley'){
+     ctx.beginPath();ctx.moveTo(cx-24,cy-34);ctx.lineTo(cx+24,cy-34);ctx.moveTo(cx,cy-34);ctx.lineTo(cx,cy-12);ctx.stroke();
+     ctx.fillStyle='#e2e8f0';ctx.beginPath();ctx.arc(cx,cy-12,14,0,Math.PI*2);ctx.fill();ctx.stroke();
+     ctx.beginPath();ctx.moveTo(cx-14,cy-12);ctx.lineTo(cx-14,cy+22);ctx.moveTo(cx+14,cy-12);ctx.lineTo(cx+14,cy+26);ctx.stroke();
+     ctx.fillStyle='#fde68a';ctx.fillRect(cx-24,cy+22,20,16);ctx.strokeRect(cx-24,cy+22,20,16);
+    }else if(kind==='dna'){
+     for(let i=0;i<=24;i++){const t=i/24,x=cx-44+t*88,y1=cy+Math.sin(t*Math.PI*2)*16,y2=cy-Math.sin(t*Math.PI*2)*16;if(i%4===0){ctx.beginPath();ctx.moveTo(x,y1);ctx.lineTo(x,y2);ctx.stroke()}ctx.fillStyle='#087cb1';ctx.fillRect(x-1.5,y1-1.5,3,3);ctx.fillStyle='#ca4848';ctx.fillRect(x-1.5,y2-1.5,3,3)}
+    }else if(kind==='wave'){
+     ctx.beginPath();ctx.moveTo(cx-48,cy);ctx.lineTo(cx+48,cy);ctx.stroke();
+     ctx.strokeStyle='#087cb1';ctx.beginPath();for(let i=0;i<=48*f;i++){const px=cx-46+(i/48)*92,py=cy-Math.sin((i/48)*Math.PI*3)*22;if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py)}ctx.stroke();
     }else{
      ctx.beginPath();ctx.moveTo(cx-44,cy+22);ctx.lineTo(cx+44,cy+22);ctx.lineTo(cx-44,cy-20);ctx.closePath();ctx.fillStyle='#e2e8f0';ctx.fill();ctx.stroke();
      ctx.fillStyle='#fde68a';ctx.fillRect(cx-24,cy-14,18,16);ctx.strokeRect(cx-24,cy-14,18,16);
@@ -868,7 +1009,7 @@ function bindFigureCanvas(canvas,step,normalized){
    if(p.kind==='curve'){const a=lerp(p.x,p.cx),b=lerp(p.y,p.cy);tipX=lerp(a,lerp(p.cx,p.x2));tipY=lerp(b,lerp(p.cy,p.y2));ctx.quadraticCurveTo(a,b,tipX,tipY);ctx.stroke()}
    if(p.kind==='line'||p.kind==='arrow'){tipX=lerp(p.x,p.x2);tipY=lerp(p.y,p.y2);ctx.lineTo(tipX,tipY);ctx.stroke();
     if(p.kind==='arrow'&&f>=0.97){const a=Math.atan2(p.y2-p.y,p.x2-p.x);ctx.beginPath();ctx.moveTo(p.x2,p.y2);ctx.lineTo(p.x2-13*Math.cos(a-0.45),p.y2-13*Math.sin(a-0.45));ctx.lineTo(p.x2-13*Math.cos(a+0.45),p.y2-13*Math.sin(a+0.45));ctx.closePath();ctx.fill()}}
-   if(p.text&&p.kind!=='node'&&p.kind!=='check'&&p.kind!=='sketch'){
+   if(p.text&&p.kind!=='node'&&p.kind!=='check'&&p.kind!=='sketch'&&p.kind!=='circle'&&!(p.kind==='path'&&!p.x&&!p.y)){
     const chars=Array.from(p.text),shownChars=chars.slice(0,Math.ceil(chars.length*f)).join('');
     const width=Math.min(565,ctx.measureText(p.text).width),tx=Math.min(p.x+7,590-width),ty=Math.max(22,p.y-10);
     ctx.fillText(shownChars,tx,ty,565);
@@ -917,8 +1058,8 @@ function queueDrawing(step,changes,opts={}){
  else{pendingDrawings.delete(step);startChalk(1,false,previous)}
  rememberLesson();return true;
 }
-const drawingGuide='每個圖形以 cue 指定對應 voice 的句子索引，從零開始。依講解順序排列圖形。請根據問題設計具體的示意圖，包含物體輪廓、關係箭頭、重點標記，避免只寫文字。追問時沿用既有 id 與座標，只新增或修正必要物件，保留原圖。即時通話每次講一個重點前先呼叫 edit_diagram 補上該重點的少量圖形。白板圖使用 drawing 陣列，每個物件含穩定 id、kind、x,y（600×320 左上原點）、color（ink/blue/red/green/gold）和可選 text。arrow,line,box 另給 x2,y2；curve 是二次貝茲曲線，另給 cx,cy,x2,y2；node 為圓角心智圖氣泡，check 為打勾標記，sketch 為手繪插圖（text 前綴可用 beaker:/scale:/atoms:/testtube:/circuit:/ramp: 加中文說明）；dot 與 label 只需 x,y。修改同一 id 即覆寫，erase 刪除該 id。適合空間、構造、力學、理化的題目請善用 sketch 與 node 繪圖，標示方向及圖例。';
-const figurePiece=recordOf({id:stringField,kind:{type:'STRING',enum:shapeTypes},x:numberField,y:numberField,x2:numberField,y2:numberField,cx:numberField,cy:numberField,text:stringField,color:stringField,cue:{type:'INTEGER'}},['id','kind']);
+const drawingGuide='每個圖形以 cue 指定對應 voice 的句子索引，從零開始。依講解順序排列圖形。請根據問題設計具體生動的手繪插圖，優先使用 path（SVG d 絕對座標指令 M/L/Q/C/A/Z，範圍 600×320，可用多段 M 畫出三角形、圓弧、透鏡、波形、槓桿、容器或生物器官輪廓，搭配 fill:"soft" 上淡色）與 circle（x,y,r），再輔以 arrow/line/label/node 標記關係及重點，避免只有方框和文字。追問時沿用既有 id 與座標，只新增或修正必要物件。白板圖使用 drawing 陣列，含穩定 id、kind、color（ink/blue/red/green/gold）；curve 給 x,y,cx,cy,x2,y2；sketch 可用 beaker:/scale:/atoms:/testtube:/circuit:/ramp:/magnet:/lens:/cell:/pulley:/dna:/wave: 加中文說明；erase 刪除該 id。';
+const figurePiece=recordOf({id:stringField,kind:{type:'STRING',enum:shapeTypes},x:numberField,y:numberField,x2:numberField,y2:numberField,cx:numberField,cy:numberField,r:{type:'NUMBER',description:'Circle radius in pixels when kind is circle'},d:{type:'STRING',description:'Required when kind is path: SVG path string using absolute M/L/Q/C/A/Z commands within 600x320 canvas, e.g. M280 60 Q325 160 280 260 Q235 160 280 60 Z'},fill:{type:'STRING',enum:['soft','solid'],description:'Optional tint fill for closed path or circle'},text:stringField,color:stringField,cue:{type:'INTEGER'}},['id','kind']);
 const bridgeField=recordOf({title:stringField,line:stringField,say:stringField,ask:stringField});
 const drawTool={name:'edit_diagram',description:'新增或以同一 id 修正當前圖上的箭頭、標籤或曲線。'+drawingGuide,parameters:recordOf({changes:arrayOf(figurePiece)})};
 const bridgeTool={name:'insert_practice_step',description:'學生出現明確迷思時，在目前步驟之後插入一個針對該迷思的補講練習。',parameters:bridgeField};
