@@ -482,8 +482,28 @@ document.querySelectorAll('.aha-speeds button').forEach(btn=>btn.onclick=()=>{
  if(ahaPlaying)speak(lesson.steps[index].say,Boolean($('auto').checked));
 });
 if($('rate'))$('rate').addEventListener('change',()=>syncAhaDock());
-async function google(path,key,body,externalSignal){const res=await fetch(api+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:combineSignals(120000,externalSignal)});if(!res.ok){const reason=({400:'請確認金鑰、教材格式和模型。',403:'請確認金鑰權限或來源限制。',429:'已達用量限制，請稍後再試。',404:'模型已變更，請重新選擇。'})[res.status]||'請稍後再試。';throw Error('Google 回應 '+res.status+'。'+reason)}return res.json()}
+async function google(path,key,body,externalSignal,retries=1){
+ const signal=combineSignals(120000,externalSignal);
+ for(let attempt=0;;attempt++){
+  const res=await fetch(api+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal});
+  if(res.ok)return res.json();
+  if((res.status===503||res.status===502||res.status===504)&&attempt<retries&&!signal.aborted){
+   await new Promise((resolve,reject)=>{
+    const t=setTimeout(resolve,700*(attempt+1));
+    signal.addEventListener('abort',()=>{clearTimeout(t);reject(signal.reason||new DOMException('Aborted','AbortError'))},{once:true});
+   });
+   continue;
+  }
+  let detail='';
+  try{const ej=await res.json();detail=ej?.error?.message||''}catch{}
+  const reason=({400:'請確認金鑰、教材格式和模型。',403:'請確認金鑰權限或來源限制。',429:'已達用量限制，請稍後再試。',404:'模型已變更，請重新選擇。',503:'Google Gemini 目前尖峰壅塞（503），請稍等幾秒再試，或在「Gemini 設定」切換其他 Flash 模型。'})[res.status]||'請稍後再試。';
+  const err=Error('Google 回應 '+res.status+'。'+reason+(detail&&res.status>=500?'（'+detail.slice(0,80)+'）':''));
+  err.status=res.status;err.detail=detail;
+  throw err;
+ }
+}
 const KEY_STORE='whiteboard-gemini-key-v1',MODEL_STORE='whiteboard-gemini-model-v1',LIVE_MODEL_STORE='whiteboard-live-model-v1',REMEMBER_KEY_STORE='whiteboard-remember-key-v1';
+let discoveredModels=[];
 function refreshKeyBadge(){
  const btn=$('settings');if(btn){btn.textContent=apiKey?'Gemini 已就緒':'Gemini 設定';btn.classList.toggle('key-ready',Boolean(apiKey))}
  const qbox=$('quickKeyBox');if(qbox)qbox.hidden=Boolean(apiKey);
@@ -496,6 +516,7 @@ async function discoverModels(key){
  }while(page);
  const names=all.filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>m.name).filter(n=>/^models\/gemini-/.test(n)&&!/image|audio|tts|robot|computer-use|live|embedding|deep-research/i.test(n));
  const liveNames=all.filter(m=>m.supportedGenerationMethods?.includes('bidiGenerateContent')).map(m=>m.name.replace(/^models\//,''));
+ if(names.length)discoveredModels=names;
  return {names,liveNames};
 }
 async function available(key){
@@ -503,7 +524,12 @@ async function available(key){
  if(!names.length)throw Error('這把金鑰沒有可用的教學模型。');
  return names;
 }
-function pick(names){return ['models/gemini-2.5-flash','models/gemini-3.5-flash-lite','models/gemini-flash-latest','models/gemini-flash-lite-latest'].find(n=>names.includes(n))||names.find(n=>/flash$/.test(n))||names[0]}
+const PREFERRED_FLASH=['models/gemini-2.5-flash','models/gemini-2.5-flash-lite','models/gemini-flash-latest','models/gemini-flash-lite-latest','models/gemini-2.0-flash'];
+function pick(names){return PREFERRED_FLASH.find(n=>names.includes(n))||names.find(n=>/flash$/.test(n))||names[0]}
+function fallbackModels(primary){
+ const pool=[...new Set([...discoveredModels,...[...($('models')?.options||[])].map(o=>o.value).filter(Boolean),...PREFERRED_FLASH])];
+ return pool.filter(n=>n&&n!==primary&&!/pro/i.test(n)).slice(0,2);
+}
 function pickLive(liveNames){return ['gemini-2.5-flash-native-audio-preview-12-2025','gemini-2.5-flash-native-audio-preview-09-2025','gemini-2.0-flash-live-001'].find(n=>liveNames.includes(n))||liveNames.find(n=>/native-audio|flash.*live|live/i.test(n))||liveNames[0]||''}
 let modelSyncPromise=null;
 function syncModelLists(key,forcePick=false){
@@ -933,11 +959,32 @@ function foreignProse(v){if(!v||typeof v!=='object')return false;const lines=v.s
 async function generate(instruction,context,part,retry=true,signal=null){
  const locale=context.step?classLocale():(context.language==='英文課'||englishCourse(context.question)?'en-US':'zh-TW');
  if(!model)model=pick(await available(apiKey));
- const data=await google(model+':generateContent',apiKey,{
+ const payload={
   systemInstruction:{parts:[{text:tutorLanguage(locale)+scopeRule+instruction+drawingGuide+" 若在處理學生追問，changes 可更新圖像，發現明確迷思時提供 bridge 作為下一個補講步驟。"}]},
   contents:[{role:'user',parts:[{text:JSON.stringify({...context,學生課程範圍:context.step?(lesson.studentScope||studentScope(context.question)):studentScope(context.question)})},...(part?[part]:[])]}],
   generationConfig:{responseMimeType:'application/json',responseSchema:context.step?replyFormat:lessonFormat}
- },signal);
+ };
+ let data,activeModel=model;
+ try{
+  data=await google(activeModel+':generateContent',apiKey,payload,signal);
+ }catch(err){
+  if(err?.status===503&&!signal?.aborted){
+   for(const alt of fallbackModels(activeModel)){
+    status('主模型目前尖峰壅塞（503），自動切換備援模型（'+alt.replace(/^models\//,'')+'）中…');
+    try{
+     data=await google(alt+':generateContent',apiKey,payload,signal,0);
+     activeModel=alt;model=alt;
+     if($('models')){
+      if(![...$('models').options].some(o=>o.value===alt))$('models').add(new Option(alt.replace(/^models\//,''),alt));
+      $('models').value=alt;
+     }
+     persistGeminiConfig();
+     break;
+    }catch(altErr){err=altErr;if(altErr?.status!==503&&altErr?.status!==404)throw altErr}
+   }
+  }
+  if(!data)throw err;
+ }
  const txt=data.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('');
  if(!txt)throw Error('Gemini 沒有回傳教學內容，請換個問法。');
  let result;try{result=JSON.parse(txt)}catch{throw Error('講解格式不完整，請重試。')}if(locale==='zh-TW'&&foreignProse(result)){if(retry)return generate(instruction+'請把外語講解全部改寫成繁體中文。',context,part,false,signal);throw Error('講解語言不符，請再試一次。')}if(!context.step){result.courseLocale=locale;result.studentScope=studentScope(context.question);const first=result.steps?.[0];if(first&&(result.subject==='history'||historyContext(context.question))){const spatial=/地圖|地图|地理分布|進軍路線|行軍路線|地點分布|位置關係|\bmap\b/i.test(context.question);const validTimeline=first.timeline?.some(e=>e.date&&e.event);if(spatial?!goodPlaces(first.places).length:!validTimeline&&!goodPlaces(first.places).length){const key=spatial?'places':'timeline';const supplement=await google(model+':generateContent',apiKey,{contents:[{role:'user',parts:[{text:'為下列歷史課開場提供兩至四個可靠的'+(spatial?'地點與正確經緯度':'年代事件')+'，以繁體中文解釋。'+JSON.stringify([context.question,result.title,first.title])}]}],generationConfig:{responseMimeType:'application/json',responseSchema:recordOf({[key]:arrayOf(spatial?placeField:eventField)})}},signal);const visual=JSON.parse(supplement.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text).join('')||'{}');first[key]=visual[key]}}}return result
