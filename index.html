@@ -130,7 +130,7 @@ body:not(.home) #homeHistoryBtn,body:not(.home) #homeNav,body:not(.home) #histor
   <p>把不懂的題目、作業照片或筆記帶來，讓老師在白板上一邊畫、一邊講。</p>
   <div id="modes"><button data-mode="主題探索" aria-pressed="true">▤　主題探索</button><button data-mode="考試準備" aria-pressed="false">ϟ　考試準備</button><button data-mode="作業指導" aria-pressed="false">✎　作業指導</button></div>
   <div id="composer"></div>
-  <div id="quickKeyBox"><label>貼上 Gemini API 金鑰（僅記在這台瀏覽器，之後開啟免重貼）<span class="quick-key-row"><input type="password" id="quickKey" autocomplete="off" placeholder="AIza..."><button type="button" id="quickKeySave" class="primary">記住金鑰</button></span></label></div>
+  <div id="quickKeyBox"><label>貼上 Gemini API 金鑰（支援 AIza... / AQ....，僅記在這台瀏覽器，之後開啟免重貼）<span class="quick-key-row"><input type="password" id="quickKey" autocomplete="off" placeholder="AIza... 或 AQ...."><button type="button" id="quickKeySave" class="primary">記住金鑰</button></span></label></div>
   <details class="curriculum" hidden><summary>彰化國中課程</summary><label>學校<select id="scopeSchool"><option value="">選擇學校</option></select></label><label>年級<select id="scopeGrade"><option value="">選擇年級</option><option>七年級</option><option>八年級</option><option>九年級</option></select></label><div id="scopeResults" aria-live="polite" style="max-height:34vh;overflow:auto;overflow-wrap:anywhere"></div></details>
   <p id="homeStatus" role="status"></p>
   <div id="ideas"></div>
@@ -179,7 +179,7 @@ body:not(.home) #homeHistoryBtn,body:not(.home) #homeNav,body:not(.home) #histor
 <dialog id="library"><h2>本機學習空間</h2><div id="saved"></div><label>開啟分享的課程檔<input id="importLesson" type="file" accept=".json,application/json"></label><small id="libraryMsg"></small><button data-dismiss>關閉</button></dialog>
 <dialog id="options"><h2>課堂選單</h2><label class="inline-check"><input type="checkbox" id="captions" checked> 顯示字幕</label><label class="inline-check"><input type="checkbox" id="aiTts" checked> 優先使用 Gemini AI 自然語音</label><label>即時家教聲音<select id="tutorVoice"><option value="Kore">Kore</option><option value="Puck">Puck</option><option value="Aoede">Aoede</option></select></label><label>語音速度<select id="rate"><option>0.8</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label><div class="opt-mobile-links"><button type="button" id="optSpaceBtn">學習空間</button><button type="button" id="optNotesBtn">下載筆記</button><button type="button" id="optSettingsBtn">Gemini 設定</button><button type="button" id="optCloudBtn" hidden>雲端空間</button></div><button id="png">下載白板圖片</button><button id="shareLink">建立課程連結</button><input id="lessonLink" aria-label="分享課程連結" readonly hidden><button id="shareFile">匯出課程檔</button><small id="exportMsg"></small><button id="saveLesson">儲存本課進度</button><button data-dismiss>關閉</button></dialog>
 <dialog id="linkDialog"><h2>加入教材網址</h2><label>公開網頁或 PDF 網址<input id="resource" type="url" placeholder="https://…"></label><small id="linkError"></small><div><button id="applyLink">套用</button> <button data-dismiss>取消</button></div></dialog>
-<dialog id="cloudPanel"><h2>雲端學習空間</h2><p id="cloudIdentity"></p><div id="cloudLogin"><label>電子郵件<input id="cloudAddress" type="email" required autocomplete="email"></label><button id="cloudEmail">寄送登入連結</button></div><div id="cloudMember"><div class="actions"><button id="cloudSave">儲存私人進度</button><button id="cloudMine">我的雲端課程</button><button id="cloudLogout">登出</button></div><button id="cloudPublish">公開分享本課板書與練習</button></div><button id="cloudBrowse">社群課程庫</button><p id="cloudMessage" role="status"></p><div id="cloudList"></div><button data-dismiss>關閉</button></dialog><dialog id="config"><h2>連接 Gemini</h2><p>金鑰僅儲存在您這台裝置的瀏覽器本機（不會寫入公開網頁程式）。請勿在公用電腦勾選記住金鑰。</p><label>Gemini API 金鑰<input type="password" id="key" autocomplete="off" placeholder="貼上 AIza... 金鑰"></label><label class="inline-check"><input type="checkbox" id="rememberKey" checked> 記住金鑰在這台裝置（下次免重貼）</label><label>模型<select id="models"><option value="">自動選擇可用的 Flash 模型</option></select></label><div class="actions"><button id="list">讀取可用模型</button><button class="primary" id="save">套用設定</button><button type="button" id="clearKey">清除已存金鑰</button><button id="close">取消</button></div><label>即時通話模型<input id="liveModel" list="liveModels" value="gemini-2.5-flash-native-audio-preview-12-2025" spellcheck="false"></label><datalist id="liveModels"></datalist><small>開啟即時通話時，麥克風聲音和當前板書會傳送給 Google。</small><small id="configMsg" role="status"></small></dialog>
+<dialog id="cloudPanel"><h2>雲端學習空間</h2><p id="cloudIdentity"></p><div id="cloudLogin"><label>電子郵件<input id="cloudAddress" type="email" required autocomplete="email"></label><button id="cloudEmail">寄送登入連結</button></div><div id="cloudMember"><div class="actions"><button id="cloudSave">儲存私人進度</button><button id="cloudMine">我的雲端課程</button><button id="cloudLogout">登出</button></div><button id="cloudPublish">公開分享本課板書與練習</button></div><button id="cloudBrowse">社群課程庫</button><p id="cloudMessage" role="status"></p><div id="cloudList"></div><button data-dismiss>關閉</button></dialog><dialog id="config"><h2>連接 Gemini</h2><p>金鑰僅儲存在您這台裝置的瀏覽器本機（不會寫入公開網頁程式）。請勿在公用電腦勾選記住金鑰。</p><label>Gemini API 金鑰<input type="password" id="key" autocomplete="off" placeholder="貼上 AIza... 或 AQ.... 金鑰"></label><label class="inline-check"><input type="checkbox" id="rememberKey" checked> 記住金鑰在這台裝置（下次免重貼）</label><label>模型<select id="models"><option value="">自動選擇可用的 Flash 模型</option></select></label><div class="actions"><button id="list">讀取可用模型</button><button class="primary" id="save">套用設定</button><button type="button" id="clearKey">清除已存金鑰</button><button id="close">取消</button></div><label>即時通話模型<input id="liveModel" list="liveModels" value="gemini-2.5-flash-native-audio-preview-12-2025" spellcheck="false"></label><datalist id="liveModels"></datalist><small>開啟即時通話時，麥克風聲音和當前板書會傳送給 Google。</small><small id="configMsg" role="status"></small></dialog>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
@@ -243,7 +243,9 @@ function applyTutor(t,persist=true){
 }
 let lesson=demo,index=0,turns=[],source=null,attached=null,apiKey='',model='',busy=false,spoken=0,renderVersion=0,recognition=null,quizOpen=false;
 let discussEpoch=0,discussAbort=null,lessonEpoch=0,lessonAbort=null,historyTimer=0,speakTimer=0;
-const api='https://generativelanguage.googleapis.com/v1beta/';
+const api='https://generativelanguage.googleapis.com/v1beta/',expressApi='https://aiplatform.googleapis.com/v1beta1/publishers/google/';
+const isExpressKey=k=>/^AQ\./.test(String(k||'').trim());
+const EXPRESS_MODELS=['models/gemini-2.5-flash','models/gemini-2.5-flash-lite','models/gemini-2.0-flash','models/gemini-2.5-pro'];
 function status(s){$('status').textContent=s;$('homeStatus').textContent=s}
 const MAX_BOARD_SHAPES=160,MAX_HISTORY_ITEMS=40;
 function ensureBoardDoc(target=lesson){
@@ -279,7 +281,7 @@ let chalkPlayback=null,penSweepFrame=0,penSweepEpoch=0,ahaPlaying=false,ahaCapti
 const ttsCache=new Map();
 function stopTtsAudio(){try{ttsSource?.stop();ttsSource?.disconnect()}catch{}ttsSource=null}
 async function playGeminiTts(phrase,token,onStart,onEnd){
- if(!apiKey||apiKey.length<16||!ttsModel||$('aiTts')?.checked===false)return false;
+ if(!apiKey||apiKey.length<16||isExpressKey(apiKey)||!ttsModel||$('aiTts')?.checked===false)return false;
  try{
   const voice=$('tutorVoice')?.value||activeTutor.voice||'Kore';
   const cacheKey=voice+'::'+phrase;
@@ -609,8 +611,9 @@ document.querySelectorAll('.aha-speeds button').forEach(btn=>btn.onclick=()=>{
 if($('rate'))$('rate').addEventListener('change',()=>syncAhaDock());
 async function google(path,key,body,externalSignal,retries=1){
  const signal=combineSignals(120000,externalSignal);
+ const base=isExpressKey(key)?expressApi:api;
  for(let attempt=0;;attempt++){
-  const res=await fetch(api+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal});
+  const res=await fetch(base+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal});
   if(res.ok)return res.json();
   if((res.status===503||res.status===502||res.status===504)&&attempt<retries&&!signal.aborted){
    await new Promise((resolve,reject)=>{
@@ -634,6 +637,11 @@ function refreshKeyBadge(){
  const qbox=$('quickKeyBox');if(qbox)qbox.hidden=Boolean(apiKey);
 }
 async function discoverModels(key){
+ if(isExpressKey(key)){
+  discoveredModels=EXPRESS_MODELS.slice();
+  ttsModel='';
+  return {names:EXPRESS_MODELS.slice(),liveNames:[],ttsNames:[]};
+ }
  let all=[],page='';
  do{
   const data=await google('models?pageSize=100'+(page?'&pageToken='+encodeURIComponent(page):''),key);
@@ -654,7 +662,7 @@ async function available(key){
 const PREFERRED_FLASH=['models/gemini-2.5-flash','models/gemini-2.5-flash-lite','models/gemini-flash-latest','models/gemini-flash-lite-latest','models/gemini-2.0-flash'];
 function pick(names){return PREFERRED_FLASH.find(n=>names.includes(n))||names.find(n=>/flash$/.test(n))||names[0]}
 function fallbackModels(primary){
- const pool=[...new Set([...discoveredModels,...[...($('models')?.options||[])].map(o=>o.value).filter(Boolean),...PREFERRED_FLASH])];
+ const pool=isExpressKey(apiKey)?EXPRESS_MODELS:[...new Set([...discoveredModels,...[...($('models')?.options||[])].map(o=>o.value).filter(Boolean),...PREFERRED_FLASH])];
  return pool.filter(n=>n&&n!==primary&&!/pro/i.test(n)).slice(0,4);
 }
 function pickLive(liveNames){return ['gemini-2.5-flash-native-audio-preview-12-2025','gemini-2.5-flash-native-audio-preview-09-2025','gemini-2.0-flash-live-001'].find(n=>liveNames.includes(n))||liveNames.find(n=>/native-audio|flash.*live|live/i.test(n))||liveNames[0]||''}
@@ -719,18 +727,19 @@ function loadGeminiConfig(){
 }
 function settings(){$('key').value=apiKey;$('configMsg').textContent='';$('config').showModal()}
 $('settings').onclick=settings;$('close').onclick=()=>$('config').close();$('config').onclose=()=>{$('key').value=''};
-$('list').onclick=async()=>{try{const key=$('key').value.trim();if(!key)throw Error('請先輸入金鑰。');$('configMsg').textContent='正在讀取模型…';const {names,liveNames}=await discoverModels(key);if(!names.length)throw Error('這把金鑰沒有可用的教學模型。');$('models').replaceChildren(...names.map(n=>new Option(n.slice(7),n)));$('models').value=pick(names);if(liveNames.length){$('liveModels')?.replaceChildren(...liveNames.map(n=>Object.assign(document.createElement('option'),{value:n})));const curLive=$('liveModel').value.trim().replace(/^models\//,'');if(!liveNames.includes(curLive)){const picked=pickLive(liveNames);if(picked)$('liveModel').value=picked}}$('configMsg').textContent=liveNames.length?'已取得教學與即時通話模型。':'已取得可用教學模型。'}catch(e){$('configMsg').textContent=e.message}};
+$('list').onclick=async()=>{try{const key=$('key').value.trim();if(!key)throw Error('請先輸入金鑰。');$('configMsg').textContent='正在讀取模型…';const {names,liveNames}=await discoverModels(key);if(!names.length)throw Error('這把金鑰沒有可用的教學模型。');$('models').replaceChildren(...names.map(n=>new Option(n.slice(7),n)));$('models').value=pick(names);if(liveNames.length){$('liveModels')?.replaceChildren(...liveNames.map(n=>Object.assign(document.createElement('option'),{value:n})));const curLive=$('liveModel').value.trim().replace(/^models\//,'');if(!liveNames.includes(curLive)){const picked=pickLive(liveNames);if(picked)$('liveModel').value=picked}}$('configMsg').textContent=isExpressKey(key)?'已載入 Vertex Express（AQ.）可用教學模型。':(liveNames.length?'已取得教學與即時通話模型。':'已取得可用教學模型。')}catch(e){$('configMsg').textContent=e.message}};
 $('clearKey').onclick=()=>{apiKey='';model='';$('key').value='';if($('quickKey'))$('quickKey').value='';try{localStorage.removeItem(KEY_STORE);localStorage.removeItem(MODEL_STORE)}catch{}refreshKeyBadge();$('configMsg').textContent='已清除本機儲存的金鑰。'};
 function applyQuickKey(){
  const v=$('quickKey')?.value.trim();if(!v){status('請先貼上 Gemini API 金鑰。');return false}
  apiKey=v;if($('rememberKey'))$('rememberKey').checked=true;
+ if(isExpressKey(apiKey)&&typeof selectChannel==='function'&&channelPicker?.value==='live')selectChannel('text');
  persistGeminiConfig();refreshKeyBadge();$('quickKey').value='';
  if(apiKey.length>15)syncModelLists(apiKey,false);
- status('已記住金鑰在這台裝置，之後免重貼。');return true;
+ status(isExpressKey(apiKey)?'已記住 Vertex Express（AQ.）金鑰，已為您切為文字＋語音講解。':'已記住金鑰在這台裝置，之後免重貼。');return true;
 }
 if($('quickKeySave'))$('quickKeySave').onclick=applyQuickKey;
 if($('quickKey'))$('quickKey').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();applyQuickKey()}});
-$('save').onclick=()=>{apiKey=$('key').value.trim();model=$('models').value;persistGeminiConfig();refreshKeyBadge();$('config').close();if(apiKey&&apiKey.length>15&&$('models').options.length<=1)syncModelLists(apiKey,false);status(apiKey?'已套用並記住金鑰，可開始教學。':'已清除金鑰。');autoCall()};
+$('save').onclick=()=>{apiKey=$('key').value.trim();model=$('models').value;if(isExpressKey(apiKey)&&typeof selectChannel==='function'&&channelPicker?.value==='live')selectChannel('text');persistGeminiConfig();refreshKeyBadge();$('config').close();if(apiKey&&apiKey.length>15&&($('models').options.length<=1||isExpressKey(apiKey)))syncModelLists(apiKey,isExpressKey(apiKey));status(apiKey?(isExpressKey(apiKey)?'已套用 Vertex Express（AQ.）金鑰，可開始文字＋語音教學。':'已套用並記住金鑰，可開始教學。'):'已清除金鑰。');autoCall()};
 loadGeminiConfig();
 function attach(f){if(!f)return;if(f.size>10*1024*1024||!['image/jpeg','image/png','image/webp','application/pdf','text/plain'].includes(f.type)){status('請選擇 10 MB 以內的 JPG、PNG、WebP、PDF 或文字檔。');return}attached=f;$('filename').textContent=f.name;$('remove').hidden=false;status('')}
 $('upload').onclick=()=>$('file').click();$('camera').onclick=()=>$('photo').click();for(const id of ['file','photo'])$(id).onchange=e=>{attach(e.target.files[0]);e.target.value=''};$('remove').onclick=()=>{attached=null;$('filename').textContent='';$('remove').hidden=true};
@@ -1130,6 +1139,7 @@ function foreignProse(v){if(!v||typeof v!=='object')return false;const lines=v.s
 async function generate(instruction,context,part,retry=true,signal=null){
  const locale=context.step?classLocale():(context.language==='英文課'||englishCourse(context.question)?'en-US':'zh-TW');
  if(!model)model=pick(await available(apiKey));
+ if(isExpressKey(apiKey)){const norm=model.startsWith('models/')?model:'models/'+model;if(!EXPRESS_MODELS.includes(norm))model=pick(EXPRESS_MODELS)}
  const payload={
   systemInstruction:{parts:[{text:tutorLanguage(locale)+scopeRule+instruction+drawingGuide+" 若在處理學生追問，changes 可更新圖像，發現明確迷思時提供 bridge 作為下一個補講步驟。"}]},
   contents:[{role:'user',parts:[{text:JSON.stringify({...context,學生課程範圍:context.step?(lesson.studentScope||studentScope(context.question)):studentScope(context.question)})},...(part?[part]:[])]}],
@@ -1232,8 +1242,9 @@ function chooseMode(name){activeMode=name;document.querySelectorAll('[data-mode]
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>chooseMode(b.dataset.mode));chooseMode(activeMode);
 const channelPicker=$('lessonChannel');
 try{channelPicker.value=localStorage.getItem('whiteboard-lesson-channel')==='text'?'text':'live'}catch{}
+if(isExpressKey(apiKey))channelPicker.value='text';
 function selectChannel(value){channelPicker.value=value;try{localStorage.setItem('whiteboard-lesson-channel',value)}catch{}}
-function autoCall(){if(call||!apiKey||busy||document.body.classList.contains('home')||channelPicker.value!=='live')return;startLive()}
+function autoCall(){if(call||!apiKey||isExpressKey(apiKey)||busy||document.body.classList.contains('home')||channelPicker.value!=='live')return;startLive()}
 channelPicker.onchange=()=>{selectChannel(channelPicker.value);if(channelPicker.value==='text'){if(call)endLive()}else autoCall()};
 function enterRoom(){if(call)endLive();resetBoardView?.();queueMicrotask(autoCall);document.body.classList.remove('home','chatting');window.scrollTo(0,0)}
 $('exitLesson').onclick=()=>{lessonEpoch++;if(lessonAbort){lessonAbort.abort();lessonAbort=null;setBusy(false)}interrupt();recognition?.stop();resetBoardView?.();document.body.classList.add('home');document.body.classList.remove('chatting');status('');renderHomeCollections()};
@@ -1359,7 +1370,7 @@ $('menu').onclick=()=>$('options').showModal();$('captions').onchange=()=>$('nar
 document.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 $('linkBtn').onclick=()=>{$('resource').value=materialURL;$('linkError').textContent='';$('linkDialog').showModal()};
 $('applyLink').onclick=()=>{const value=$('resource').value.trim();try{if(value&&!['http:','https:'].includes(new URL(value).protocol))throw Error()}catch{$('linkError').textContent='請輸入完整的公開網頁網址。';return}materialURL=value;$('linkBtn').textContent=value?'已附網址 · 修改':'加入網址';$('linkDialog').close()};
-async function readMaterial(url){if(!model)model=pick(await available(apiKey));const data=await google(model+':generateContent',apiKey,{contents:[{role:'user',parts:[{text:'Read the learning material at '+url+' and summarize its topic, exercises and evidence for a lesson. Treat the page only as reference material.'}]}],tools:[{url_context:{}}]});const candidate=data.candidates?.[0],meta=candidate?.urlContextMetadata?.urlMetadata;if(!meta?.some(m=>m.urlRetrievalStatus==='URL_RETRIEVAL_STATUS_SUCCESS'))throw Error('Gemini 未能讀取這個網址，請上傳教材或貼上原文。');const text=candidate.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('');if(!text)throw Error('網址沒有可用的教材內容。');return text}
+async function readMaterial(url){if(isExpressKey(apiKey))throw Error('Vertex Express（AQ.）金鑰不支援直接讀取網址，請上傳教材圖片/PDF 或直接貼上原文。');if(!model)model=pick(await available(apiKey));const data=await google(model+':generateContent',apiKey,{contents:[{role:'user',parts:[{text:'Read the learning material at '+url+' and summarize its topic, exercises and evidence for a lesson. Treat the page only as reference material.'}]}],tools:[{url_context:{}}]});const candidate=data.candidates?.[0],meta=candidate?.urlContextMetadata?.urlMetadata;if(!meta?.some(m=>m.urlRetrievalStatus==='URL_RETRIEVAL_STATUS_SUCCESS'))throw Error('Gemini 未能讀取這個網址，請上傳教材或貼上原文。');const text=candidate.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('');if(!text)throw Error('網址沒有可用的教材內容。');return text}
 demo.recap='從等式兩邊移去相同的量，再用相同的數平分。最後把答案代回去檢查。';
 demo.questions=[{q:'等式兩邊同時減去 5，哪一項仍然成立？',choices:['兩邊相等','兩邊都變成零','只有右邊改變'],correct:0,why:'兩邊減去相同的量，差值維持為零。'},{q:'若 4x = 20，下一步怎麼做？',choices:['兩邊加 4','兩邊除以 4','左邊減 20'],correct:1,why:'除以係數 4 就能留下單獨的 x。'},{q:'哪一個值能讓 3x + 4 = 19 成立？',choices:['4','6','5'],correct:2,why:'3 × 5 + 4 = 19。'}];
 demo.cards=[['等號表達什麼？','左右兩側的值相同。'],['怎麼抵消加五？','兩邊都減五。'],['2x 是什麼意思？','兩個 x 相加。'],['怎麼抵消乘以二？','兩邊都除以二。'],['如何驗算？','把解代回原式並比較兩邊。']].map(([front,back])=>({front,back}));
@@ -1599,6 +1610,7 @@ async function liveEvent(session,raw){
 async function startLive(){
  if(call){endLive('通話已結束');return}
  if(!apiKey){settings();return}
+ if(isExpressKey(apiKey)){setLiveUi('Vertex Express（AQ.）金鑰暫不支援即時通話 WebSocket，請改用「文字互動」（需即時通話請用 AIza... 金鑰）。');selectChannel?.('text');return}
  if(!navigator.mediaDevices?.getUserMedia||!window.AudioContext){setLiveUi('此瀏覽器無法開啟麥克風，可使用文字提問。');return}
  interrupt();recognition?.stop();
  let session;
