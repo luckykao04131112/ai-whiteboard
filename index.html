@@ -244,7 +244,7 @@ function applyTutor(t,persist=true){
 let lesson=demo,index=0,turns=[],source=null,attached=null,apiKey='',model='',busy=false,spoken=0,renderVersion=0,recognition=null,quizOpen=false;
 let discussEpoch=0,discussAbort=null,lessonEpoch=0,lessonAbort=null,historyTimer=0,speakTimer=0;
 const api='https://generativelanguage.googleapis.com/v1beta/',expressApi='https://aiplatform.googleapis.com/v1beta1/publishers/google/';
-const isExpressKey=k=>/^AQ\./.test(String(k||'').trim());
+const isExpressKey=k=>/^AQ\./.test(String(k||'').trim()),expressKeys=new Set();
 const EXPRESS_MODELS=['models/gemini-2.5-flash','models/gemini-2.5-flash-lite','models/gemini-2.0-flash','models/gemini-2.5-pro'];
 function status(s){$('status').textContent=s;$('homeStatus').textContent=s}
 const MAX_BOARD_SHAPES=160,MAX_HISTORY_ITEMS=40;
@@ -281,7 +281,7 @@ let chalkPlayback=null,penSweepFrame=0,penSweepEpoch=0,ahaPlaying=false,ahaCapti
 const ttsCache=new Map();
 function stopTtsAudio(){try{ttsSource?.stop();ttsSource?.disconnect()}catch{}ttsSource=null}
 async function playGeminiTts(phrase,token,onStart,onEnd){
- if(!apiKey||apiKey.length<16||isExpressKey(apiKey)||!ttsModel||$('aiTts')?.checked===false)return false;
+ if(!apiKey||apiKey.length<16||expressKeys.has(apiKey)||!ttsModel||$('aiTts')?.checked===false)return false;
  try{
   const voice=$('tutorVoice')?.value||activeTutor.voice||'Kore';
   const cacheKey=voice+'::'+phrase;
@@ -291,9 +291,9 @@ async function playGeminiTts(phrase,token,onStart,onEnd){
     method:'POST',
     headers:{'x-goog-api-key':apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({contents:[{role:'user',parts:[{text:phrase}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}}),
-    signal:AbortSignal.timeout(12000)
+    signal:AbortSignal.timeout(7000)
    });
-   if(!res.ok)return false;
+   if(!res.ok){if(res.status===404||res.status===400)ttsModel='';return false}
    const data=await res.json();
    const part=data.candidates?.[0]?.content?.parts?.find(p=>p.inlineData?.data);
    if(!part?.inlineData?.data)return false;
@@ -611,7 +611,7 @@ document.querySelectorAll('.aha-speeds button').forEach(btn=>btn.onclick=()=>{
 if($('rate'))$('rate').addEventListener('change',()=>syncAhaDock());
 async function google(path,key,body,externalSignal,retries=1){
  const signal=combineSignals(120000,externalSignal);
- const base=isExpressKey(key)?expressApi:api;
+ const base=expressKeys.has(key)?expressApi:api;
  for(let attempt=0;;attempt++){
   const res=await fetch(base+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal});
   if(res.ok)return res.json();
@@ -637,20 +637,30 @@ function refreshKeyBadge(){
  const qbox=$('quickKeyBox');if(qbox)qbox.hidden=Boolean(apiKey);
 }
 async function discoverModels(key){
- if(isExpressKey(key)){
+ if(expressKeys.has(key)){
   discoveredModels=EXPRESS_MODELS.slice();
   ttsModel='';
   return {names:EXPRESS_MODELS.slice(),liveNames:[],ttsNames:[]};
  }
  let all=[],page='';
- do{
-  const data=await google('models?pageSize=100'+(page?'&pageToken='+encodeURIComponent(page):''),key);
-  all.push(...(data.models||[]));page=data.nextPageToken;
- }while(page);
- const names=all.filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>m.name).filter(n=>/^models\/gemini-/.test(n)&&!/image|audio|tts|robot|computer-use|live|embedding|deep-research/i.test(n));
+ try{
+  do{
+   const data=await google('models?pageSize=100'+(page?'&pageToken='+encodeURIComponent(page):''),key);
+   all.push(...(data.models||[]));page=data.nextPageToken;
+  }while(page);
+  expressKeys.delete(key);
+ }catch(e){
+  if((e?.status===401||e?.status===403)&&isExpressKey(key)){
+   expressKeys.add(key);discoveredModels=EXPRESS_MODELS.slice();ttsModel='';
+   return {names:EXPRESS_MODELS.slice(),liveNames:[],ttsNames:[]};
+  }
+  throw e;
+ }
+ const rawNames=all.filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>m.name).filter(n=>/^models\/gemini-/.test(n)&&!/image|audio|tts|robot|computer-use|live|embedding|deep-research|transcribe/i.test(n));
+ const names=[...PREFERRED_FLASH.filter(n=>rawNames.includes(n)),...rawNames.filter(n=>!PREFERRED_FLASH.includes(n)&&!/^models\/gemini-2\.(0|5)-flash/i.test(n)),...rawNames.filter(n=>/^models\/gemini-2\.(0|5)-flash/i.test(n)&&!PREFERRED_FLASH.includes(n))];
  const liveNames=all.filter(m=>m.supportedGenerationMethods?.includes('bidiGenerateContent')).map(m=>m.name.replace(/^models\//,''));
  const ttsNames=all.filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>m.name).filter(n=>/tts/i.test(n));
- if(ttsNames.length)ttsModel=ttsNames.find(n=>n.includes('2.5-flash-preview-tts'))||ttsNames[0];
+ if(ttsNames.length)ttsModel=['models/gemini-3.8-flash-tts','models/gemini-3.8-flash-lite-tts','models/gemini-3.1-flash-tts-preview','models/gemini-2.5-flash-preview-tts'].find(n=>ttsNames.includes(n))||ttsNames[0];
  if(names.length)discoveredModels=names;
  return {names,liveNames,ttsNames};
 }
@@ -659,13 +669,16 @@ async function available(key){
  if(!names.length)throw Error('這把金鑰沒有可用的教學模型。');
  return names;
 }
-const PREFERRED_FLASH=['models/gemini-2.5-flash','models/gemini-2.5-flash-lite','models/gemini-flash-latest','models/gemini-flash-lite-latest','models/gemini-2.0-flash'];
+const PREFERRED_FLASH=['models/gemini-3.5-flash','models/gemini-3.5-flash-lite','models/gemini-3.6-flash','models/gemini-3.1-flash-lite','models/gemini-3-flash-preview','models/gemini-flash-lite-latest','models/gemini-flash-latest'];
+const RETIRED_MODELS=new Set(['models/gemini-2.5-flash','models/gemini-2.5-flash-lite','models/gemini-2.0-flash']);
 function pick(names){return PREFERRED_FLASH.find(n=>names.includes(n))||names.find(n=>/flash$/.test(n))||names[0]}
 function fallbackModels(primary){
- const pool=isExpressKey(apiKey)?EXPRESS_MODELS:[...new Set([...discoveredModels,...[...($('models')?.options||[])].map(o=>o.value).filter(Boolean),...PREFERRED_FLASH])];
- return pool.filter(n=>n&&n!==primary&&!/pro/i.test(n)).slice(0,4);
+ if(expressKeys.has(apiKey))return EXPRESS_MODELS.filter(n=>n&&n!==primary).slice(0,4);
+ const liveAvail=discoveredModels.length?[...PREFERRED_FLASH.filter(n=>discoveredModels.includes(n)),...discoveredModels]:[...($('models')?.options||[])].map(o=>o.value).filter(Boolean);
+ const pool=[...new Set([...liveAvail,...PREFERRED_FLASH])];
+ return pool.filter(n=>n&&n!==primary&&!/pro|transcribe|omni/i.test(n)).slice(0,6);
 }
-function pickLive(liveNames){return ['gemini-2.5-flash-native-audio-preview-12-2025','gemini-2.5-flash-native-audio-preview-09-2025','gemini-2.0-flash-live-001'].find(n=>liveNames.includes(n))||liveNames.find(n=>/native-audio|flash.*live|live/i.test(n))||liveNames[0]||''}
+function pickLive(liveNames){return ['gemini-2.5-flash-native-audio-preview-12-2025','gemini-3.1-flash-live-preview','gemini-3.8-live','gemini-2.5-flash-native-audio-latest','gemini-2.5-flash-native-audio-preview-09-2025'].find(n=>liveNames.includes(n))||liveNames.find(n=>/native-audio|flash.*live|live/i.test(n))||liveNames[0]||''}
 let modelSyncPromise=null;
 function syncModelLists(key,forcePick=false){
  if(!key)return Promise.resolve();
@@ -674,7 +687,8 @@ function syncModelLists(key,forcePick=false){
    const {names,liveNames}=await discoverModels(key);
    if(names.length){
     $('models').replaceChildren(...names.map(n=>new Option(n.slice(7),n)));
-    const chosen=(!forcePick&&names.includes(model))?model:pick(names);
+    const upgrade=RETIRED_MODELS.has(model)&&PREFERRED_FLASH.some(p=>names.includes(p));
+    const chosen=(!forcePick&&!upgrade&&names.includes(model))?model:pick(names);
     $('models').value=chosen;model=chosen;
    }
    if(liveNames.length){
@@ -727,19 +741,18 @@ function loadGeminiConfig(){
 }
 function settings(){$('key').value=apiKey;$('configMsg').textContent='';$('config').showModal()}
 $('settings').onclick=settings;$('close').onclick=()=>$('config').close();$('config').onclose=()=>{$('key').value=''};
-$('list').onclick=async()=>{try{const key=$('key').value.trim();if(!key)throw Error('請先輸入金鑰。');$('configMsg').textContent='正在讀取模型…';const {names,liveNames}=await discoverModels(key);if(!names.length)throw Error('這把金鑰沒有可用的教學模型。');$('models').replaceChildren(...names.map(n=>new Option(n.slice(7),n)));$('models').value=pick(names);if(liveNames.length){$('liveModels')?.replaceChildren(...liveNames.map(n=>Object.assign(document.createElement('option'),{value:n})));const curLive=$('liveModel').value.trim().replace(/^models\//,'');if(!liveNames.includes(curLive)){const picked=pickLive(liveNames);if(picked)$('liveModel').value=picked}}$('configMsg').textContent=isExpressKey(key)?'已載入 Vertex Express（AQ.）可用教學模型。':(liveNames.length?'已取得教學與即時通話模型。':'已取得可用教學模型。')}catch(e){$('configMsg').textContent=e.message}};
+$('list').onclick=async()=>{try{const key=$('key').value.trim();if(!key)throw Error('請先輸入金鑰。');$('configMsg').textContent='正在讀取模型…';const {names,liveNames}=await discoverModels(key);if(!names.length)throw Error('這把金鑰沒有可用的教學模型。');$('models').replaceChildren(...names.map(n=>new Option(n.slice(7),n)));$('models').value=pick(names);if(liveNames.length){$('liveModels')?.replaceChildren(...liveNames.map(n=>Object.assign(document.createElement('option'),{value:n})));const curLive=$('liveModel').value.trim().replace(/^models\//,'');if(!liveNames.includes(curLive)){const picked=pickLive(liveNames);if(picked)$('liveModel').value=picked}}$('configMsg').textContent=expressKeys.has(key)?'已載入 Vertex Express（AQ.）可用教學模型。':(liveNames.length?'已取得教學與即時通話模型。':'已取得可用教學模型。')}catch(e){$('configMsg').textContent=e.message}};
 $('clearKey').onclick=()=>{apiKey='';model='';$('key').value='';if($('quickKey'))$('quickKey').value='';try{localStorage.removeItem(KEY_STORE);localStorage.removeItem(MODEL_STORE)}catch{}refreshKeyBadge();$('configMsg').textContent='已清除本機儲存的金鑰。'};
 function applyQuickKey(){
  const v=$('quickKey')?.value.trim();if(!v){status('請先貼上 Gemini API 金鑰。');return false}
  apiKey=v;if($('rememberKey'))$('rememberKey').checked=true;
- if(isExpressKey(apiKey)&&typeof selectChannel==='function'&&channelPicker?.value==='live')selectChannel('text');
  persistGeminiConfig();refreshKeyBadge();$('quickKey').value='';
- if(apiKey.length>15)syncModelLists(apiKey,false);
- status(isExpressKey(apiKey)?'已記住 Vertex Express（AQ.）金鑰，已為您切為文字＋語音講解。':'已記住金鑰在這台裝置，之後免重貼。');return true;
+ if(apiKey.length>15)syncModelLists(apiKey,false).then(()=>{if(expressKeys.has(apiKey)&&typeof selectChannel==='function'&&channelPicker?.value==='live')selectChannel('text')});
+ status('已記住金鑰在這台裝置，之後免重貼。');return true;
 }
 if($('quickKeySave'))$('quickKeySave').onclick=applyQuickKey;
 if($('quickKey'))$('quickKey').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();applyQuickKey()}});
-$('save').onclick=()=>{apiKey=$('key').value.trim();model=$('models').value;if(isExpressKey(apiKey)&&typeof selectChannel==='function'&&channelPicker?.value==='live')selectChannel('text');persistGeminiConfig();refreshKeyBadge();$('config').close();if(apiKey&&apiKey.length>15&&($('models').options.length<=1||isExpressKey(apiKey)))syncModelLists(apiKey,isExpressKey(apiKey));status(apiKey?(isExpressKey(apiKey)?'已套用 Vertex Express（AQ.）金鑰，可開始文字＋語音教學。':'已套用並記住金鑰，可開始教學。'):'已清除金鑰。');autoCall()};
+$('save').onclick=()=>{apiKey=$('key').value.trim();model=$('models').value;persistGeminiConfig();refreshKeyBadge();$('config').close();if(apiKey&&apiKey.length>15&&($('models').options.length<=1||RETIRED_MODELS.has(model)))syncModelLists(apiKey,false);status(apiKey?'已套用並記住金鑰，可開始教學。':'已清除金鑰。');autoCall()};
 loadGeminiConfig();
 function attach(f){if(!f)return;if(f.size>10*1024*1024||!['image/jpeg','image/png','image/webp','application/pdf','text/plain'].includes(f.type)){status('請選擇 10 MB 以內的 JPG、PNG、WebP、PDF 或文字檔。');return}attached=f;$('filename').textContent=f.name;$('remove').hidden=false;status('')}
 $('upload').onclick=()=>$('file').click();$('camera').onclick=()=>$('photo').click();for(const id of ['file','photo'])$(id).onchange=e=>{attach(e.target.files[0]);e.target.value=''};$('remove').onclick=()=>{attached=null;$('filename').textContent='';$('remove').hidden=true};
@@ -1139,7 +1152,8 @@ function foreignProse(v){if(!v||typeof v!=='object')return false;const lines=v.s
 async function generate(instruction,context,part,retry=true,signal=null){
  const locale=context.step?classLocale():(context.language==='英文課'||englishCourse(context.question)?'en-US':'zh-TW');
  if(!model)model=pick(await available(apiKey));
- if(isExpressKey(apiKey)){const norm=model.startsWith('models/')?model:'models/'+model;if(!EXPRESS_MODELS.includes(norm))model=pick(EXPRESS_MODELS)}
+ if(expressKeys.has(apiKey)){const norm=model.startsWith('models/')?model:'models/'+model;if(!EXPRESS_MODELS.includes(norm))model=pick(EXPRESS_MODELS)}
+ else if(RETIRED_MODELS.has(model.startsWith('models/')?model:'models/'+model)&&PREFERRED_FLASH.some(p=>discoveredModels.includes(p))){model=pick(discoveredModels)}
  const payload={
   systemInstruction:{parts:[{text:tutorLanguage(locale)+scopeRule+instruction+drawingGuide+" 若在處理學生追問，changes 可更新圖像，發現明確迷思時提供 bridge 作為下一個補講步驟。"}]},
   contents:[{role:'user',parts:[{text:JSON.stringify({...context,學生課程範圍:context.step?(lesson.studentScope||studentScope(context.question)):studentScope(context.question)})},...(part?[part]:[])]}],
@@ -1242,9 +1256,8 @@ function chooseMode(name){activeMode=name;document.querySelectorAll('[data-mode]
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>chooseMode(b.dataset.mode));chooseMode(activeMode);
 const channelPicker=$('lessonChannel');
 try{channelPicker.value=localStorage.getItem('whiteboard-lesson-channel')==='text'?'text':'live'}catch{}
-if(isExpressKey(apiKey))channelPicker.value='text';
 function selectChannel(value){channelPicker.value=value;try{localStorage.setItem('whiteboard-lesson-channel',value)}catch{}}
-function autoCall(){if(call||!apiKey||isExpressKey(apiKey)||busy||document.body.classList.contains('home')||channelPicker.value!=='live')return;startLive()}
+function autoCall(){if(call||!apiKey||expressKeys.has(apiKey)||busy||document.body.classList.contains('home')||channelPicker.value!=='live')return;startLive()}
 channelPicker.onchange=()=>{selectChannel(channelPicker.value);if(channelPicker.value==='text'){if(call)endLive()}else autoCall()};
 function enterRoom(){if(call)endLive();resetBoardView?.();queueMicrotask(autoCall);document.body.classList.remove('home','chatting');window.scrollTo(0,0)}
 $('exitLesson').onclick=()=>{lessonEpoch++;if(lessonAbort){lessonAbort.abort();lessonAbort=null;setBusy(false)}interrupt();recognition?.stop();resetBoardView?.();document.body.classList.add('home');document.body.classList.remove('chatting');status('');renderHomeCollections()};
@@ -1370,7 +1383,7 @@ $('menu').onclick=()=>$('options').showModal();$('captions').onchange=()=>$('nar
 document.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 $('linkBtn').onclick=()=>{$('resource').value=materialURL;$('linkError').textContent='';$('linkDialog').showModal()};
 $('applyLink').onclick=()=>{const value=$('resource').value.trim();try{if(value&&!['http:','https:'].includes(new URL(value).protocol))throw Error()}catch{$('linkError').textContent='請輸入完整的公開網頁網址。';return}materialURL=value;$('linkBtn').textContent=value?'已附網址 · 修改':'加入網址';$('linkDialog').close()};
-async function readMaterial(url){if(isExpressKey(apiKey))throw Error('Vertex Express（AQ.）金鑰不支援直接讀取網址，請上傳教材圖片/PDF 或直接貼上原文。');if(!model)model=pick(await available(apiKey));const data=await google(model+':generateContent',apiKey,{contents:[{role:'user',parts:[{text:'Read the learning material at '+url+' and summarize its topic, exercises and evidence for a lesson. Treat the page only as reference material.'}]}],tools:[{url_context:{}}]});const candidate=data.candidates?.[0],meta=candidate?.urlContextMetadata?.urlMetadata;if(!meta?.some(m=>m.urlRetrievalStatus==='URL_RETRIEVAL_STATUS_SUCCESS'))throw Error('Gemini 未能讀取這個網址，請上傳教材或貼上原文。');const text=candidate.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('');if(!text)throw Error('網址沒有可用的教材內容。');return text}
+async function readMaterial(url){if(expressKeys.has(apiKey))throw Error('Vertex Express（AQ.）金鑰不支援直接讀取網址，請上傳教材圖片/PDF 或直接貼上原文。');if(!model)model=pick(await available(apiKey));const data=await google(model+':generateContent',apiKey,{contents:[{role:'user',parts:[{text:'Read the learning material at '+url+' and summarize its topic, exercises and evidence for a lesson. Treat the page only as reference material.'}]}],tools:[{url_context:{}}]});const candidate=data.candidates?.[0],meta=candidate?.urlContextMetadata?.urlMetadata;if(!meta?.some(m=>m.urlRetrievalStatus==='URL_RETRIEVAL_STATUS_SUCCESS'))throw Error('Gemini 未能讀取這個網址，請上傳教材或貼上原文。');const text=candidate.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('');if(!text)throw Error('網址沒有可用的教材內容。');return text}
 demo.recap='從等式兩邊移去相同的量，再用相同的數平分。最後把答案代回去檢查。';
 demo.questions=[{q:'等式兩邊同時減去 5，哪一項仍然成立？',choices:['兩邊相等','兩邊都變成零','只有右邊改變'],correct:0,why:'兩邊減去相同的量，差值維持為零。'},{q:'若 4x = 20，下一步怎麼做？',choices:['兩邊加 4','兩邊除以 4','左邊減 20'],correct:1,why:'除以係數 4 就能留下單獨的 x。'},{q:'哪一個值能讓 3x + 4 = 19 成立？',choices:['4','6','5'],correct:2,why:'3 × 5 + 4 = 19。'}];
 demo.cards=[['等號表達什麼？','左右兩側的值相同。'],['怎麼抵消加五？','兩邊都減五。'],['2x 是什麼意思？','兩個 x 相加。'],['怎麼抵消乘以二？','兩邊都除以二。'],['如何驗算？','把解代回原式並比較兩邊。']].map(([front,back])=>({front,back}));
@@ -1610,7 +1623,7 @@ async function liveEvent(session,raw){
 async function startLive(){
  if(call){endLive('通話已結束');return}
  if(!apiKey){settings();return}
- if(isExpressKey(apiKey)){setLiveUi('Vertex Express（AQ.）金鑰暫不支援即時通話 WebSocket，請改用「文字互動」（需即時通話請用 AIza... 金鑰）。');selectChannel?.('text');return}
+ if(expressKeys.has(apiKey)){setLiveUi('Vertex Express（AQ.）金鑰暫不支援即時通話 WebSocket，請改用「文字互動」（需即時通話請用 AI Studio 金鑰）。');selectChannel?.('text');return}
  if(!navigator.mediaDevices?.getUserMedia||!window.AudioContext){setLiveUi('此瀏覽器無法開啟麥克風，可使用文字提問。');return}
  interrupt();recognition?.stop();
  let session;
